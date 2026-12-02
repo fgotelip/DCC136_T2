@@ -5,11 +5,28 @@ import csv
 import glob
 import itertools
 import os
-import subprocess
 import statistics
-from concurrent.futures import ThreadPoolExecutor
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CHAVES = ["rho", "kmax", "T0", "alfa"]  # alfa=reativo usa o alfa reativo do programa
+
+
+def resolver_exe(caminho):
+    candidatos = [caminho, caminho + ".exe", "build/fcvrp.exe", "build/Release/fcvrp.exe", "build/fcvrp"]
+    for c in candidatos:
+        if os.path.isfile(c):
+            return c
+    raise FileNotFoundError(f"executavel nao encontrado ({caminho}); compile antes com cmake")
+
+
+def resolver_pasta(pasta):
+    if os.path.isdir(pasta):
+        return pasta
+    alt = os.path.join("..", "Benchmark instances for the F-CVRP")
+    if pasta == "instancias" and os.path.isdir(alt):
+        return alt
+    raise FileNotFoundError(f"pasta de instancias nao encontrada: {pasta}")
 
 
 def escolher_instancias(pasta, padrao):
@@ -21,7 +38,7 @@ def escolher_instancias(pasta, padrao):
 
 
 def tam_instancia(arq):
-    with open(arq) as f:
+    with open(arq, encoding="utf-8") as f:
         return int(f.readline().split()[0]) + 1
 
 
@@ -30,8 +47,11 @@ def rodar(exe, arq, semente, tempo, config):
     for k, v in config.items():
         if not (k == "alfa" and v == "reativo"):
             args.append(f"{k}={v}")
-    saida = subprocess.run(args, capture_output=True, text=True).stdout.split("\n")[0].split(",")
-    return float(saida[2]), saida[4] == "1"
+    saida = subprocess.run(args, capture_output=True, text=True)
+    if saida.returncode != 0 or not saida.stdout.strip():
+        raise RuntimeError(f"falha em {arq} semente {semente}: {saida.stderr.strip()}")
+    campos = saida.stdout.splitlines()[0].split(",")
+    return float(campos[2]), campos[4] == "1"
 
 
 def main():
@@ -46,25 +66,27 @@ def main():
     ap.add_argument("--T0", nargs="+", default=["10", "100"])
     ap.add_argument("--alfa", nargs="+", default=["reativo", "0.1"])
     ap.add_argument("--max-instancias", type=int, default=0)  # 0 = todas as 24
-    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--saida", default="resultados/calibracao.csv")
     ap.add_argument("--simular", action="store_true")  # so mostra o tamanho e o tempo estimado
     a = ap.parse_args()
 
-    instancias = escolher_instancias(a.pasta, a.padrao)
+    pasta = resolver_pasta(a.pasta)
+    instancias = escolher_instancias(pasta, a.padrao)
     if a.max_instancias:
         instancias = instancias[: a.max_instancias]
     grade = [dict(zip(CHAVES, v)) for v in itertools.product(a.rho, a.kmax, a.T0, a.alfa)]
     segundos = sum(a.fator_tempo * tam_instancia(i) for i in instancias) * len(a.sementes) * len(grade)
     print(f"{len(grade)} configs x {len(instancias)} instancias x {len(a.sementes)} sementes, "
-          f"estimativa {segundos / 3600 / a.jobs:.1f} h com {a.jobs} job(s)")
+          f"estimativa {segundos / 3600 / a.jobs:.2f} h com {a.jobs} job(s)")
     if a.simular:
         return
 
+    exe = resolver_exe(a.exe)
     os.makedirs(os.path.dirname(a.saida) or ".", exist_ok=True)
     feitas = set()
     if os.path.exists(a.saida):
-        with open(a.saida) as f:
+        with open(a.saida, encoding="utf-8") as f:
             feitas = {(l["rho"], l["kmax"], l["T0"], l["alfa"], l["instancia"], l["semente"])
                       for l in csv.DictReader(f)}
 
@@ -77,21 +99,24 @@ def main():
                     tarefas.append((cfg, arq, nome, s))
 
     novo = not os.path.exists(a.saida)
-    with open(a.saida, "a", newline="") as f, ThreadPoolExecutor(a.jobs) as pool:
+    with open(a.saida, "a", newline="", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=a.jobs) as pool:
         w = csv.writer(f)
         if novo:
             w.writerow(CHAVES + ["instancia", "semente", "custo", "viavel"])
-        futuros = [(t, pool.submit(rodar, a.exe, t[1], t[3], round(a.fator_tempo * tam_instancia(t[1]), 3), t[0]))
-                   for t in tarefas]
-        for k, (t, fut) in enumerate(futuros, 1):
+        futuros = {
+            pool.submit(rodar, exe, t[1], t[3], round(a.fator_tempo * tam_instancia(t[1]), 3), t[0]): t
+            for t in tarefas
+        }
+        for k, fut in enumerate(as_completed(futuros), 1):
+            t = futuros[fut]
             custo, viavel = fut.result()
             w.writerow([*(t[0][c] for c in CHAVES), t[2], t[3], custo, int(viavel)])
             f.flush()
-            if k % 50 == 0:
+            if k % 50 == 0 or k == len(tarefas):
                 print(f"{k}/{len(tarefas)}")
 
     # ranking: desvio percentual medio para o melhor custo visto por instancia
-    with open(a.saida) as f:
+    with open(a.saida, encoding="utf-8") as f:
         linhas = list(csv.DictReader(f))
     melhor = {}
     for l in linhas:
@@ -104,7 +129,7 @@ def main():
         por_cfg.setdefault(chave, []).append(desvio)
     ranking = sorted((statistics.mean(v), k) for k, v in por_cfg.items())
     caminho = os.path.splitext(a.saida)[0] + "_ranking.csv"
-    with open(caminho, "w", newline="") as f:
+    with open(caminho, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(CHAVES + ["desvio_medio_pct"])
         for d, k in ranking:

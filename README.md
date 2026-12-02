@@ -1,13 +1,19 @@
 # F-CVRP com Iterated Greedy (DCC136)
 
-Meta-heurística **IG** (Iterated Greedy) para o Problema de Roteamento de Veículos Capacitado com Famílias.
-O IG é o algoritmo central: o GRASP entra só como construção aleatorizada (BPI com RCL e α reativo)
-e o RVND (9 vizinhanças) como busca local; a aceitação é por simulated annealing.
+Meta-heurística **IG** (*Iterated Greedy*) para o Problema de Roteamento de Veículos Capacitado com Famílias (F-CVRP).
+O IG é o algoritmo central: mecânicas do GRASP (construção BPI aleatorizada com RCL e $\alpha$ reativo) e do ILS (busca local RVND com 9 vizinhanças) reforçam o IG, com aceitação por Simulated Annealing.
 
 ## Compilar
 
+### Linux / macOS (CMake)
+
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build
+
+### Windows (MSYS2 / MinGW64)
+
+    mkdir build -Force
+    g++ -O2 -std=c++17 -Wall -Wextra src/main.cpp src/instancia.cpp src/solucao.cpp src/construcao.cpp src/vizinhancas.cpp src/ig.cpp -o build/fcvrp.exe
 
 ## Rodar uma instância
 
@@ -16,16 +22,36 @@ e o RVND (9 vizinhanças) como busca local; a aceitação é por simulated annea
     ./build/fcvrp instancias/fcvrp_P-n22-k2_2_2_3.txt 1001 rho=0.999 kmax=0.3 alfa=0.1
 
 Saída: linha CSV `instancia,semente,custo,tempo,viavel,reinicios,iteracoes` e as rotas.
-Chaves aceitas: `tempo T0 Tf rho kmin kmax paleat alfa_rec alfa bloco`.
+Chaves aceitas: `tempo T0 Tf rho kmin kmax paleat alfa_rec alfa bloco sem_grasp sem_ig`.
 
-## Experimentos (288 instâncias do conjunto P x 10 sementes)
+## Variantes para Teste Estatístico
 
-    python3 scripts/rodar_experimentos.py --jobs 4
-    python3 scripts/rodar_experimentos.py --execucoes 3 tempo=5 --saida resultados/teste.csv
+    ./build/fcvrp instancias/fcvrp_P-n22-k2_2_2_3.txt 1001 sem_grasp=1
+    ./build/fcvrp instancias/fcvrp_P-n22-k2_2_2_3.txt 1001 sem_ig=1
 
-Grava `resultados/execucoes.csv` e `resultados/execucoes_resumo.csv` (melhor, média, desvio, tempo, taxa de viabilidade).
-Retoma de onde parou se o CSV já existir. A execução i usa a semente 1000+i.
-Sequencial leva cerca de 11,6 h (0,3 s por nó); `--jobs` paraleliza, mas pode alterar levemente os tempos.
+- `sem_grasp=1`: construção inicial gulosa pura ($\alpha = 0$, sem RCL e sem $\alpha$ reativo), mantendo IG + RVND + SA.
+- `sem_ig=1`: remove destruição/reconstrução e SA, executando apenas construção aleatorizada (RCL + $\alpha$ reativo) + RVND.
+
+## Instâncias
+
+As 288 instâncias do conjunto `P` (`fcvrp_P*.txt`) estão disponíveis em `https://familytsp.rd.ciencias.ulisboa.pt/cftsp-instances/` e devem ficar em `instancias/` (ou em `../Benchmark instances for the F-CVRP`, detectado automaticamente pelos scripts sem caminhos absolutos).
+
+## Execução 
+
+No Windows (PowerShell), o script abaixo compila em Release, registra o hardware em `resultados/hardware.txt` e executa calibração, bateria completa (2.880 execuções) e análise estatística usando 6 *jobs* paralelos:
+
+    powershell -ExecutionPolicy Bypass -File scripts/rodar_tudo_paralelo.ps1 -Jobs 6
+
+Ou etapa por etapa:
+
+    python scripts/calibrar.py --simular --jobs 6
+    python scripts/calibrar.py --jobs 6
+    python scripts/rodar_experimentos.py --jobs 6 --saida resultados/ig_completo.csv
+    python scripts/rodar_experimentos.py --jobs 6 --saida resultados/sem_grasp.csv sem_grasp=1
+    python scripts/rodar_experimentos.py --jobs 6 --saida resultados/sem_ig.csv sem_ig=1
+    python scripts/analisar.py
+
+Os resultados de execução são gravados em `resultados/` (`*.csv` e `*_resumo.csv`) com retomada automática em caso de interrupção. A análise estatística (tabelas por porte, comparação com a Tabela 1 da literatura, gráficos de escalabilidade e teste de Wilcoxon pareado a 5%) é salva em `resultados/analise/`.
 
 ## Estrutura
 
@@ -33,16 +59,6 @@ Sequencial leva cerca de 11,6 h (0,3 s por nó); `--jobs` paraleliza, mas pode a
     src/solucao      rotas, cargas, custos e validação independente (viavel)
     src/construcao   BPI aleatorizado (completar), empacotamento FFD + reparo/busca para folgas mínimas
     src/vizinhancas  swap(1,1) swap(2,1) swap(2,2) shift(1,0) shift(2,0) exchange reinserção or-opt2 membroswap*, RVND
-    src/ig           destruição/reconstrução, aceitação SA, reinícios, alfa reativo
+    src/ig           destruição/reconstrução, aceitação SA, reinícios, alfa reativo e variantes
     src/main         linha de comando
-
-## Calibração (grade reduzida)
-
-    python3 scripts/calibrar.py --simular           # mostra o tamanho da grade e o tempo estimado
-    python3 scripts/calibrar.py --jobs 4
-
-Usa 1 instância por grafo (24, a do meio de cada grafo) e sementes 2001, 2002 (diferentes das finais).
-Grade padrão: rho {0.995, 0.998, 0.999} x kmax {0.10, 0.20, 0.30} x T0 {10, 100} x alfa {reativo, 0.1},
-com 0,1 s por nó (36 configurações, cerca de 2,3 h em 1 núcleo, 0,6 h com 4).
-Grava `resultados/calibracao.csv` e `resultados/calibracao_ranking.csv` (desvio médio % para o melhor custo visto por instância).
-Os valores da grade podem ser trocados por argumento, por exemplo `--rho 0.997 0.998 --kmax 0.15 0.25`.
+    scripts/         calibrar.py, rodar_experimentos.py, analisar.py e rodar_tudo_paralelo.ps1

@@ -15,6 +15,9 @@ struct Parametros {
     // execucao
     double tempo_limite = 30;
     unsigned semente = 1001;
+    // variantes teste estatísico
+    bool sem_grasp = false;             // construcao gulosa pura (alfa = 0)
+    bool sem_ig = false;                // apenas construcao aleatorizada + rvnd (sem destruicao e sem sa)
 };
 
 struct Resultado {

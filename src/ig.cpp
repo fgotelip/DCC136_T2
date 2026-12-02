@@ -81,33 +81,38 @@ Resultado executar_ig(const Instancia& inst, const Parametros& p) {
     res.melhor = Solucao(inst);
 
     while (tempo() < p.tempo_limite) {
-        // solucao inicial: bpi aleatorizado + rvnd
-        int ia = alfa.sortear(rng);
+        // solucao inicial: bpi aleatorizado (ou guloso se sem_grasp) + rvnd
+        int ia = p.sem_grasp ? -1 : alfa.sortear(rng);
+        double alfa_atual = p.sem_grasp ? 0.0 : p.alfas[ia];
         Solucao atual(inst);
-        if (!construir_inicial(atual, p.alfas[ia], rng)) continue;
+        if (!construir_inicial(atual, alfa_atual, rng)) continue;
         rvnd(atual, rng);
         Solucao melhor_ciclo = atual;
 
-        double T = p.T0;
-        while (T > p.Tf && tempo() < p.tempo_limite) {
-            Solucao cand = atual;
-            if (destruir_reconstruir(cand, p, rng)) {
-                rvnd(cand, rng);
-                int delta = cand.custo - atual.custo;
-                if (delta < 0 || uniforme(rng) < std::exp(-delta / T)) atual = cand;
-                if (atual.custo < melhor_ciclo.custo) melhor_ciclo = atual;
-            }  // reconstrucao inviavel: descarta
-            T *= p.rho;
+        if (!p.sem_ig) {
+            double T = p.T0;
+            while (T > p.Tf && tempo() < p.tempo_limite) {
+                Solucao cand = atual;
+                if (destruir_reconstruir(cand, p, rng)) {
+                    rvnd(cand, rng);
+                    int delta = cand.custo - atual.custo;
+                    if (delta < 0 || uniforme(rng) < std::exp(-delta / T)) atual = cand;
+                    if (atual.custo < melhor_ciclo.custo) melhor_ciclo = atual;
+                }  // reconstrucao inviavel: descarta
+                T *= p.rho;
+                res.iteracoes++;
+            }
+        } else {
             res.iteracoes++;
         }
 
-        alfa.registrar(ia, melhor_ciclo.custo);
+        if (!p.sem_grasp) alfa.registrar(ia, melhor_ciclo.custo);
         res.reinicios++;
         if (!res.achou || melhor_ciclo.custo < res.melhor.custo) {
             res.melhor = melhor_ciclo;
             res.achou = true;
         }
-        if (res.reinicios % p.bloco_alfa == 0) alfa.atualizar(res.melhor.custo);
+        if (!p.sem_grasp && res.reinicios % p.bloco_alfa == 0) alfa.atualizar(res.melhor.custo);
     }
     res.tempo = tempo();
     return res;

@@ -4,7 +4,7 @@
 #include <string>
 
 // uso: ./fcvrp <instancia> <semente> [tempo_s] [chave=valor ...]
-// chaves: tempo T0 Tf rho kmin kmax paleat alfa_rec alfa bloco
+// chaves: tempo T0 Tf rho kmin kmax paleat alfa_rec alfa bloco sem_grasp sem_ig
 // saida: linha csv (nome,semente,custo,tempo,viavel,reinicios,iteracoes) e as rotas
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -36,6 +36,8 @@ int main(int argc, char** argv) {
         else if (chave == "alfa_rec") p.alfa_reconstrucao = valor;
         else if (chave == "alfa") p.alfas = {valor};  // alfa fixo
         else if (chave == "bloco") p.bloco_alfa = (int)valor;
+        else if (chave == "sem_grasp") p.sem_grasp = (valor != 0);
+        else if (chave == "sem_ig") p.sem_ig = (valor != 0);
         else { std::cerr << "chave desconhecida: " << chave << "\n"; return 1; }
     }
 

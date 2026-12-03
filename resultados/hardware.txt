@@ -1,0 +1,5 @@
+﻿CPU: 13th Gen Intel(R) Core(TM) i5-13420H
+Nucleos: 8 | Threads: 12
+RAM: 15.67 GB
+SO: Microsoft Windows 11 Home Single Language
+Jobs paralelos: 6

@@ -1,3 +1,7 @@
 build/
 *.exe
 __pycache__/
+*.pyc
+resultados/analise/
+resultados/calibracao.csv
+resultados/*_resumo.csv
